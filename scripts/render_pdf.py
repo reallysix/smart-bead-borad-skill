@@ -5,15 +5,13 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
+from fonts import register_fonts
 from reportlab.pdfgen.canvas import Canvas
 
 def write_pdf(out,palette,preview,path,margin):
     rows,cols = out.shape
     counts = Counter(out[out!=''])
-    pdfmetrics.registerFont(TTFont('Chinese', '/System/Library/Fonts/Supplemental/Arial Unicode.ttf'))
-    for name,file in [('Latin','Arial.ttf'),('Latin-Bold','Arial Bold.ttf')]:
-        pdfmetrics.registerFont(TTFont(name, '/System/Library/Fonts/Supplemental/'+file))
+    chinese_font = register_fonts()
     pdf = Canvas(path,pagesize=A4, pageCompression=1,initialFontName='Latin')
     pdf.setTitle('智能板 | MARD 221 拼豆图纸')
     page_width,page_height = A4
@@ -24,7 +22,7 @@ def write_pdf(out,palette,preview,path,margin):
     paper = colors.HexColor('#F4F7FA')
     source_url = 'https://www.bitbead.app/zh/colors/mard'
 
-    def label(x,y,text,size=10,col=ink,font='Chinese',align='left'):
+    def label(x,y,text,size=10,col=ink,font=chinese_font,align='left'):
         pdf.setFillColor(col)
         pdf.setFont(font,size)
         if align=='center':

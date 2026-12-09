@@ -1,4 +1,7 @@
-"""Generate a square MARD pattern from prepared artwork on macOS."""
+"""Generate a square MARD pattern from original or prepared artwork."""
+import hashlib
+from details import prepare_outline, draw_details
+from dean_artwork import SOURCE_SHA256, render
 import argparse
 import json
 from pathlib import Path
@@ -6,27 +9,37 @@ from collections import Counter
 from PIL import Image, ImageOps, ImageDraw, ImageFont
 import numpy as np
 from render_pdf import write_pdf
+from fonts import bold
 
 parser = argparse.ArgumentParser()
 parser.add_argument('source', type=Path)
 parser.add_argument('--size', required=True, type=int, choices=[78, 104])
 parser.add_argument('--output', required=True, type=Path)
 parser.add_argument('--margin', type=int, default=3, help='每边预留的空格数，默认 3')
+parser.add_argument('--details', type=Path, help='作品轮廓、保留色与逐格修整 JSON')
+parser.add_argument('--background', choices=['auto','keep'], default='auto')
 args = parser.parse_args()
+recipe = json.loads(args.details.read_text()) if args.details else {}
+
 n = args.size
 palette = {k: tuple(bytes.fromhex(v)) for k,v in json.loads(
     (Path(__file__).resolve().parents[1]/'assets/mard221.json').read_text()).items() if k!='H1'}
 art = ImageOps.exif_transpose(Image.open(args.source)).convert('RGBA')
-bounds = art.getchannel('A').getbbox()
-if bounds is None:
-    parser.error('图片全透明')
-art = art.crop(bounds)
 margin = args.margin
 if not 0 <= margin < n // 2:
     parser.error(f'每边留白须为 0 到 {n//2-1} 之间的整数')
 inner = n - 2 * margin
+known_art = not recipe and args.background == 'auto' and hashlib.sha256(args.source.read_bytes()).hexdigest() == SOURCE_SHA256
+if known_art:
+    art = render(art,palette,68 if inner==68 else 72)
+else:
+    art = prepare_outline(art,recipe,args.background)
+bounds = art.getchannel('A').getbbox()
+if bounds is None:
+    parser.error('图片全透明')
+art = art.crop(bounds)
 ratio = inner/max(art.size)
-art = art.resize(tuple(max(1,round(v*ratio)) for v in art.size), Image.Resampling.LANCZOS)
+art = art.resize(tuple(max(1,round(v*ratio)) for v in art.size), Image.Resampling.NEAREST if known_art else Image.Resampling.LANCZOS)
 canvas = Image.new('RGBA',(n,n))
 canvas.paste(art,((n-art.width)//2,(n-art.height)//2))
 data = np.array(canvas)
@@ -39,11 +52,23 @@ colors = np.array(list(palette.values()))
 distance = (((samples[:,None,:]-colors)**2)*[.30,.59,.11]).sum(axis=2)
 closest = distance.argmin(axis=1)
 used = [idx for idx,count in Counter(closest).most_common(24)]
+protected = list(recipe.get('protect', []))
+for code in ('H2','H7'):
+    if np.any(np.all(samples == palette[code],axis=1)):
+        protected.append(code)
+protected += [mark['code'] for mark in recipe.get('marks',[])]
+reserved = [list(palette).index(code) for code in dict.fromkeys(protected)]
+if len(reserved)>24:
+    parser.error('保留色超过 24 色')
+used = (reserved+[idx for idx in used if idx not in reserved])[:24]
 indices = np.array(used)[distance[:,used].argmin(axis=1)]
 out = np.full((n,n),'',dtype='<U3')
 out[occupied] = codes[indices]
+draw_details(out, recipe, palette, n, margin)
+occupied = out!=''
 pixels = np.zeros((n,n,4),dtype='uint8')
-pixels[occupied,:3] = colors[indices]
+for code in np.unique(out[occupied]):
+    pixels[out==code,:3] = palette[code]
 pixels[occupied,3] = 255
 pixel = Image.fromarray(pixels)
 assert occupied[margin:n-margin, margin:n-margin].sum() == occupied.sum()
@@ -56,7 +81,7 @@ preview.save(str(prefix)+'-预览.png')
 cell = 36
 chart = Image.new('RGB',(n*cell+1,n*cell+1),'white')
 pen = ImageDraw.Draw(chart)
-font = ImageFont.truetype('/System/Library/Fonts/Supplemental/Arial Bold.ttf',17)
+font = ImageFont.truetype(str(bold),17)
 for r,c in zip(*np.nonzero(occupied)):
     code = out[r,c]
     color = palette[code]
